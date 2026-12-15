@@ -199,6 +199,7 @@ class LoginHandler(CoreRequestHandler):
             payload = {
                 'email': email,
                 'name': username,
+                'purpose': 'reset',
             }
             token = self.create_jwt(secs, payload)
             # self._send_mail(email, user.realname, token)
@@ -219,14 +220,23 @@ class LoginHandler(CoreRequestHandler):
     async def _finish_password_reset(self, token, password):
         # internal method to set the updated password
         payload = self.parse_token(token)
-        try:
-            username = payload["name"]
-            username = re.compile("^" + re.escape(username) + "$", re.IGNORECASE)
-            user = await CoreRole().find_one(name=username)
-        except:
-            self.logger.warning("user [%s] not found", payload["name"])
+        # Nur das Reset-Token (Zweck "reset") darf ein Passwort setzen. Ein
+        # volles Zugangs-Token (oder ein mfa/enroll-Token) wird abgewiesen,
+        # sonst koennte jeder Angemeldete mit seinem Token ein Passwort neu
+        # setzen. Ein abgelaufenes Token liefert {} -> kein Name -> 401.
+        if payload.get("purpose") != "reset":
+            self.logger.warning("rejected password reset: token purpose [%s]",
+                                payload.get("purpose"))
+            raise HTTPError(401)
+        name = payload.get("name")
+        if not name:
+            raise HTTPError(401)
+        username = re.compile("^" + re.escape(name) + "$", re.IGNORECASE)
+        user = await CoreRole().find_one(name=username)
+        if user is None:
+            self.logger.warning("user [%s] not found", name)
+            raise HTTPError(401)
         user.password = password
         await user.save()
-        self.logger.debug(
-            "finish password reset for user [%s]", payload["name"])
+        self.logger.debug("finish password reset for user [%s]", name)
         self.reply("OK")

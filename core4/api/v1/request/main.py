@@ -247,6 +247,16 @@ class CoreBaseHandler(CoreBase):
         if token:
             payload = self.parse_token(token)
             username = payload.get("name")
+            # Zweck pruefen: nur ein volles Zugangs-Token oeffnet geschuetzte
+            # Endpunkte. Zwischen-Tokens (mfa/enroll) und das Reset-Token duerfen
+            # das NICHT, obwohl sie mit demselben Schluessel signiert sind.
+            # Fehlt der Zweck (Altbestand), gilt "access".
+            purpose = payload.get("purpose", "access")
+            if username and purpose != "access":
+                self.logger.warning(
+                    "rejected token for [%s] from [%s]: purpose [%s] is not access",
+                    username, source[1] if source else "?", purpose)
+                username = None
             if username:
                 username = re.compile("^" + re.escape(username) + "$", re.IGNORECASE)
                 user = await CoreRole.find_one(name=username)
@@ -287,18 +297,22 @@ class CoreBaseHandler(CoreBase):
                     return user
         return None
 
-    def create_token(self, username):
+    def create_token(self, username, purpose="access"):
         """
         Creates the authorization token using JSON web tokens (see :mod:`jwt`)
         and sets the required headers and cookie. The token expiration time can
         be set with core4 config key ``api.token.expiration``.
 
         :param username: to be packaged into the web token
+        :param purpose: token purpose, defaults to ``"access"`` (full access).
+                        Intermediate tokens use ``"mfa"`` or ``"enroll"`` and do
+                        not open protected endpoints (see :meth:`.verify_user`).
         :return: JSON web token (str)
         """
         secs = self.config.api.token.expiration
         payload = {
             'name': username,
+            'purpose': purpose,
             'timestamp': core4.util.node.now().timestamp()
         }
         token = self.create_jwt(secs, payload)

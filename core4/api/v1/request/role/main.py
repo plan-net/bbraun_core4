@@ -145,7 +145,10 @@ class RoleHandler(CoreRequestHandler):
                 secs = self.config.api.reset_password.expiration
                 payload = {
                     'email': role.data["email"].value,
-                    'name': role.data["name"].value
+                    'name': role.data["name"].value,
+                    # Das Initial-Token setzt das erste Passwort ueber denselben
+                    # Weg wie der Reset -> Zweck "reset".
+                    'purpose': 'reset',
                 }
                 token = self.create_jwt(secs, payload)
                 core4.queue.helper.functool.enqueue(
@@ -157,9 +160,10 @@ class RoleHandler(CoreRequestHandler):
                     token=token,
                     username=role.data["name"].value
                 )
-                self.logger.info("sent initial token [%s] to user [%s] at [%s]",
-                                 token, kwargs['name'],
-                                 role.data["email"].value)
+                # Token nie ins Log: wer das Log liest, koennte sonst das erste
+                # Passwort des neuen Kontos setzen.
+                self.logger.info("sent initial token to user [%s] at [%s]",
+                                 kwargs['name'], role.data["email"].value)
 
         except (AttributeError, TypeError, core4.error.Core4ConflictError,
                 core4.error.ArgumentParsingError) as exc:
