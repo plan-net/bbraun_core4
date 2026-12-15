@@ -211,8 +211,9 @@ class LoginHandler(CoreRequestHandler):
                 token=token,
                 username=user.name
             )
-            self.logger.info("send token [%s] to user [%s] at [%s]",
-                             token, username, email)
+            # Token nie loggen: wer das Log lesen kann, koennte sonst das Passwort setzen
+            self.logger.info("sent password reset to user [%s] at [%s]",
+                             username, email)
         self.reply(None)
 
     async def _finish_password_reset(self, token, password):
