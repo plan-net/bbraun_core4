@@ -137,15 +137,22 @@
                     <v-text-field clearable :clear-icon="'mdi-close'" outlined label="Password" v-model="password"
                       :error-messages="errors.collect('Password')" data-vv-as="Password" data-vv-name="Password"
                       v-validate="'required|min:3|auth'" :append-icon="iconEye"
-                      @click:append="passwordVisible = !passwordVisible" :type="passwordVisible ? 'text' : 'password'">
+                      @click:append="passwordVisible = !passwordVisible" :type="passwordVisible ? 'text' : 'password'"
+                      :disabled="mfaRequired">
+                    <v-text-field v-if="mfaRequired" outlined ref="codeField" v-model="code"
+                      label="Authenticator code" type="text" inputmode="numeric"
+                      autocomplete="one-time-code" maxlength="10" hint="6-digit code or a recovery code"
+                      persistent-hint :error-messages="codeError ? [codeError] : []"
+                      @keyup.enter="onLogin"></v-text-field>
                   </v-card-text>
                   <v-card-actions>
                     <v-layout column>
-                      <v-btn class="mb-3" ref="button" color="primary" block :disabled="errors.any()" type="submit">
-                        Login
+                      <v-btn class="mb-3" ref="button" color="primary" block
+                        :disabled="!mfaRequired && errors.any()" type="submit">
+                        {{ mfaRequired ? 'Verify' : 'Login' }}
                       </v-btn>
                       <div></div>
-                      <v-btn @click="toReset()" text block>Forgot password</v-btn>
+                      <v-btn v-if="!mfaRequired" @click="toReset()" text block>Forgot password</v-btn>
                     </v-layout>
                   </v-card-actions>
                 </v-card>
@@ -244,7 +251,14 @@
           passwordVisible: false,
           errorLogin: false,
           username: null,
-          password: null
+          password: null,
+          // Zweiter Faktor (MFA): nach korrektem Passwort liefert der Server
+          // statt eines vollen Tokens ein kurzlebiges mfa_token. Dann wird das
+          // Code-Feld eingeblendet und der Code an /mfa/verify geschickt.
+          mfaRequired: false,
+          mfaToken: null,
+          code: null,
+          codeError: null
         };
       },
       computed: {
@@ -287,7 +301,25 @@
             })
             .catch(error => Promise.reject(error));
         },
-        onLogin() {
+        mfaVerify() {
+          // Zweiten Faktor gegen ein volles Token tauschen. Der Endpunkt liegt
+          // neben /login, daher /login -> /mfa/verify.
+          const url = "{{ login_url }}".replace('/login', '/mfa/verify');
+          const { mfaToken, code } = this;
+          var instance = axios.create();
+          delete instance.defaults.headers.common['Authorization'];
+          return instance
+            .post(url, { mfa_token: mfaToken, code: code })
+            .then(result => {
+              window.localStorage.setItem(
+                "user",
+                JSON.stringify(result.data.data)
+              );
+              return result.data.data;
+            })
+            .catch(error => Promise.reject(error));
+        },
+        redirectWithToken(token) {
           function getParameterByName(name, url) {
             // URLSearchParams dont work here #  in next is cut off
             if (!url) url = window.location.href;
@@ -298,33 +330,46 @@
             if (!results[2]) return '';
             return decodeURIComponent(results[2].replace(/\+/g, ' '));
           }
-          this.$refs.button.$el.focus();
+          let next = getParameterByName('next') || '/';
+          next += "?token=" + token;
+          this.$nextTick(function () {
+            window.location.assign(next);
+          });
+        },
+        onLogin() {
           this.errorLogin = false;
+          this.codeError = null;
+          // Schritt 2: Code gegen volles Token tauschen
+          if (this.mfaRequired) {
+            this.mfaVerify().then(
+              val => this.redirectWithToken(val.token),
+              error => { this.codeError = "Code falsch oder abgelaufen."; }
+            );
+            return;
+          }
+          // Schritt 1: Passwort
+          this.$refs.button.$el.focus();
           this.$validator.validateAll().then(valid => {
-            console.log(valid, 'valid');
-            
-            if (valid) {
-
-
-              this.login().then(
-                val => {
-                  let next = getParameterByName('next') || '/'
-                  if (next != null) {
-                    next += "?token=" + val.token;
-                    this.$nextTick(function () {
-                      window.location.assign(next);
-                    });
-                  }
-                },
-                error => {
-                  this.errorLogin = true;
-                  this.$validator.validateAll();
+            if (!valid) return;
+            this.login().then(
+              val => {
+                if (val && val.mfa_required) {
+                  // zweiter Faktor noetig: Code-Feld einblenden
+                  this.mfaRequired = true;
+                  this.mfaToken = val.mfa_token;
+                  this.$nextTick(function () {
+                    if (this.$refs.codeField) this.$refs.codeField.focus();
+                  }.bind(this));
+                  return;
                 }
-              );
-            }
-
-
-          })
+                this.redirectWithToken(val.token);
+              },
+              error => {
+                this.errorLogin = true;
+                this.$validator.validateAll();
+              }
+            );
+          });
         }
       }
     });
