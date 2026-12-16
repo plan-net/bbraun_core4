@@ -14,6 +14,7 @@ sys:
   journal: !connect mongodb://sys.journal
   lock: !connect mongodb://sys.lock
   log: !connect mongodb://sys.log
+  mfa: !connect mongodb://sys.mfa
   queue: !connect mongodb://sys.queue
   # quota: !connect mongodb://sys.quota
   role: !connect mongodb://sys.role
@@ -117,6 +118,16 @@ api:
     refresh: 3600  # 1h
     algorithm: HS512
     secret: secret
+  mfa:
+    # Schluessel, mit dem das TOTP-Geheimnis verschluesselt gespeichert wird.
+    # BEWUSST ohne Standardwert: das Repository ist oeffentlich. Ohne gesetzten
+    # Schluessel ist die MFA-Einrichtung gesperrt (core4.util.mfa.MfaError).
+    secret_key: ~
+    issuer: core4
+    token_expiration: 300  # 5 min Zwischen-Token (Zweck "mfa")
+    window: 1  # +/- 1 Zeitschritt (30 s) Drifttoleranz
+    max_attempts: 5
+    lockout: 900  # 15 min Sperre nach zu vielen Fehlversuchen
   admin_username: admin
   admin_realname: admin user
   admin_password: admin  # must be set

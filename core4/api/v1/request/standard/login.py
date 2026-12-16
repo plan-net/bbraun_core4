@@ -44,9 +44,9 @@ class LoginHandler(CoreRequestHandler):
             if login:
                 return self.render("template/login.html", **params)
             return self.render("template/reset.html", **params)
-        token = await self._login()
-        if token:
-            return self.reply({"token": token})
+        data = await self._login()
+        if data:
+            return self.reply(data)
         self.set_status(401)
         self.write_error(401)
 
@@ -108,11 +108,9 @@ class LoginHandler(CoreRequestHandler):
             >>> get("http://localhost:5001/core4/api/profile", headers=h)
             <Response [200]>
         """
-        token = await self._login()
-        if token:
-            return self.reply({
-                "token": token
-            })
+        data = await self._login()
+        if data:
+            return self.reply(data)
         self.set_status(401)
         self.write_error(401)
         # raise HTTPError(401)
@@ -120,10 +118,22 @@ class LoginHandler(CoreRequestHandler):
     async def _login(self):
         user = await self.verify_user()
         if user:
-            token = self.create_token(user.name)
+            token = self.create_token(user.name, amr=["pwd"])
             self.current_user = user.name
             # await user.login()
-            return token
+            return {"token": token}
+        # Passwort stimmte, aber das Konto verlangt einen zweiten Faktor:
+        # verify_user hat den Nutzer vorgemerkt und KEIN volles Token vergeben.
+        # Statt 401 ein kurzlebiges Zwischen-Token (Zweck "mfa", kein Cookie,
+        # kein token-Header) ausgeben. Der zweite Faktor wird an /mfa/verify
+        # gegen ein volles Zugangs-Token getauscht.
+        pending = getattr(self, "mfa_pending", None)
+        if pending is not None:
+            secs = self.config.api.mfa.token_expiration
+            mfa_token = self.create_jwt(
+                secs, {"name": pending.name, "purpose": "mfa"})
+            self.logger.info("issued mfa token for user [%s]", pending.name)
+            return {"mfa_required": True, "mfa_token": mfa_token}
         return None
 
     async def put(self):

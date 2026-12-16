@@ -35,6 +35,8 @@ setup(
         "pandas>=2.0.3", # installed with alpine on docker
         "motor==2.5.1",
         "passlib>=1.7",
+        "pyotp>=2.6,<3",  # TOTP (MFA), Python >=3.6
+        "cryptography>=3.4",  # Fernet, verschluesselt das TOTP-Geheimnis
         "python-magic>=0.4",
         "docutils==0.16",
         "Sphinx>=1.8.2,<6",
