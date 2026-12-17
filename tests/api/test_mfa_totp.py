@@ -215,6 +215,43 @@ async def test_service_konto_ohne_zweiten_faktor(core4api, mongodb):
     assert rv.json()["data"]["token"], "service-Konto bekam kein volles Token"
 
 
+async def test_admin_require_enroll(core4api):
+    """Admin schaltet enroll_required per API; der naechste Login des Kontos
+    startet dann die Einrichtung."""
+    await _make_user(core4api, "flipuser", "password")  # admin bleibt angemeldet
+    rv = await core4api.post("/core4/api/v1/mfa/admin",
+                             json={"user": "flipuser",
+                                   "action": "require_enroll"})
+    assert rv.code == 200
+    core4api.token = None
+    rv = await core4api.get(
+        "/core4/api/v1/login?username=flipuser&password=password")
+    assert rv.json()["data"].get("enroll_required") is True
+
+
+async def test_admin_reset_entfernt_mfa(core4api, mongodb):
+    """Admin-Reset entfernt den zweiten Faktor; danach reicht das Passwort."""
+    await _enroll(core4api, mongodb, "resetuser", "password")
+    await core4api.login()  # admin
+    rv = await core4api.post("/core4/api/v1/mfa/admin",
+                             json={"user": "resetuser", "action": "reset"})
+    assert rv.code == 200
+    core4api.token = None
+    rv = await core4api.get(
+        "/core4/api/v1/login?username=resetuser&password=password")
+    assert rv.code == 200
+    assert rv.json()["data"].get("token"), "nach Reset kein voller Login"
+
+
+async def test_admin_nur_fuer_admin(core4api):
+    """Ein normales Konto darf MFA nicht administrieren."""
+    await _make_user(core4api, "plainuser", "password")
+    await core4api.login("plainuser", "password")
+    rv = await core4api.post("/core4/api/v1/mfa/admin",
+                             json={"user": "plainuser", "action": "status"})
+    assert rv.code == 403
+
+
 async def test_normaler_login_unveraendert(core4api):
     """Regression: ein Konto ohne MFA meldet sich wie bisher an und bekommt
     sofort ein volles Token."""

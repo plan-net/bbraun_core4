@@ -172,3 +172,71 @@ class MfaEnrollVerifyHandler(CoreRequestHandler):
         self.logger.info("mfa enrollment finished for [%s], mfa_required on",
                          user.name)
         return self.reply({"token": token})
+
+
+class MfaAdminHandler(CoreRequestHandler):
+    """
+    Admin management of an account's MFA (second factor). Admin only.
+
+    This drives what the roles widget will later offer per account. The secret
+    and the account's role document are never touched here (MFA state lives in
+    ``sys.mfa``).
+    """
+    title = "MFA Admin Handler"
+    author = "mra"
+
+    async def post(self):
+        """
+        Methods:
+            POST /core4/api/v1/mfa/admin
+
+        Parameters:
+            - user (str): the account name
+            - action (str): ``require_enroll`` (force TOTP setup at next
+              login), ``reset`` (remove MFA, back to password only) or
+              ``status``
+
+        Raises:
+            403: not an administrator
+            400/404: bad action or unknown account
+        """
+        if not self.user or not await self.user.is_admin():
+            raise HTTPError(403)
+        name = self.get_argument("user", default=None)
+        action = self.get_argument("action", default=None)
+        if not name or action not in ("require_enroll", "reset", "status"):
+            raise HTTPError(400)
+        username = re.compile("^" + re.escape(name) + "$", re.IGNORECASE)
+        target = await CoreRole.find_one(name=username)
+        if target is None:
+            raise HTTPError(404)
+        coll = self.config.sys.mfa.connect_async()
+        now = core4.util.node.mongo_now()
+
+        if action == "status":
+            doc = await core4.util.mfa.load(coll, target._id) or {}
+            return self.reply({
+                "user": target.name,
+                "enroll_required": bool(doc.get("enroll_required")),
+                "enrolled": bool(doc.get("enrolled")),
+                "mfa_required": bool(doc.get("mfa_required")),
+                "service": bool(doc.get("service")),
+                "locked_until": doc.get("locked_until"),
+            })
+        if action == "require_enroll":
+            await coll.update_one(
+                {"_id": target._id},
+                {"$set": {"enroll_required": True, "enrolled": False,
+                          "mfa_required": False, "attempts": 0,
+                          "locked_until": None, "updated": now},
+                 "$unset": {"totp_secret": "", "last_step": ""},
+                 "$setOnInsert": {"created": now}},
+                upsert=True)
+            self.logger.info("admin [%s] set enroll_required for [%s]",
+                             self.user.name, target.name)
+            return self.reply("OK")
+        # reset
+        await coll.delete_one({"_id": target._id})
+        self.logger.info("admin [%s] reset mfa for [%s]",
+                         self.user.name, target.name)
+        return self.reply("OK")
