@@ -94,6 +94,33 @@
 <body>
   <div id="app">
     <v-app>
+      <v-dialog v-model="infoDialog" max-width="520">
+        <v-card>
+          <v-card-title class="bbraun-title">How sign-in works</v-card-title>
+          <v-card-text class="text-body-2">
+            <p><strong>1. Password.</strong> Enter your username and password as usual.</p>
+            <p><strong>2. Second factor (one-time code).</strong> Your account is protected by
+            an additional 6-digit code that changes every 30 seconds.</p>
+            <p><strong>First time ("Set up two-factor"):</strong> scan the shown QR code with an
+            authenticator, then type the current code and press <em>Activate</em>.</p>
+            <p>You can use any authenticator &mdash; a phone is not required:</p>
+            <ul>
+              <li><strong>Phone:</strong> Microsoft Authenticator, Google Authenticator.</li>
+              <li><strong>On your PC (Windows/Mac):</strong> a password manager with built-in
+              one-time codes, e.g. Bitwarden, 1Password or KeePassXC. Scan the QR or paste the
+              secret shown under the code.</li>
+            </ul>
+            <p>Keep the authenticator &mdash; you need a fresh code at every sign-in.</p>
+            <p><strong>Lost your authenticator?</strong> An administrator can reset your
+            second factor; you then set it up again at the next sign-in.</p>
+            <p class="text--secondary">Passkey sign-in (Windows Hello, Touch ID) is coming later.</p>
+          </v-card-text>
+          <v-card-actions>
+            <v-spacer></v-spacer>
+            <v-btn text color="primary" @click="infoDialog = false">Got it</v-btn>
+          </v-card-actions>
+        </v-card>
+      </v-dialog>
       <v-container fluid fill-height class="pa-0">
         <v-row no-gutters class="main-row">
           <v-col cols="12" sm="6" md="5" lg="4" class="left-col">
@@ -128,6 +155,10 @@
                         </g>
                       </svg>
                       <h2 class="bbraun-title">Login</h2>
+                      <v-btn text x-small @click="infoDialog = true" class="mt-1">
+                        <v-icon x-small left>mdi-information-outline</v-icon>
+                        How does sign-in work?
+                      </v-btn>
                     </div>
                   </v-card-title>
                   <v-card-text class="pt-2">
@@ -257,6 +288,7 @@
         return {
           //dialogLogin: true,
           passwordVisible: false,
+          infoDialog: false,
           errorLogin: false,
           username: null,
           password: null,
