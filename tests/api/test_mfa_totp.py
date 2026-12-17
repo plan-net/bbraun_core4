@@ -275,6 +275,19 @@ async def test_admin_nur_fuer_admin(core4api):
     assert rv.code == 403
 
 
+async def test_auth_audit_methode(core4api, mongodb):
+    """Nach einer Anmeldung haelt sys.auth_audit fest, mit welchem Verfahren."""
+    import core4.util.authaudit
+    core4.util.authaudit._last.clear()  # Throttle-Cache fuer den Test leeren
+    await core4api.login()                      # Passwort per Parameter (args)
+    await core4api.get("/core4/api/v1/profile")  # Folgeanfrage per Token
+    doc = mongodb["sys.auth_audit"].find_one({"_id": "admin"})
+    assert doc is not None, "kein auth_audit-Eintrag"
+    methods = set((doc.get("methods") or {}).keys())
+    assert "args" in methods, \
+        "Passwort-Login (args) nicht erfasst: %s" % methods
+
+
 async def test_normaler_login_unveraendert(core4api):
     """Regression: ein Konto ohne MFA meldet sich wie bisher an und bekommt
     sofort ein volles Token."""

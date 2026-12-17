@@ -20,6 +20,7 @@ import re
 
 import core4.const
 import core4.error
+import core4.util.authaudit
 import core4.util.mfa
 import core4.util.node
 import dateutil.parser
@@ -297,6 +298,7 @@ class CoreBaseHandler(CoreBase):
                         "expiring [%s]", user.name, *source, self.token_exp)
                     self.set_secure_cookie("token", token)
                     # self.set_header("token", token)
+                    await self._audit_auth(user.name, source, amr)
                     return user
         elif username and password:
             username = re.compile("^" + re.escape(username) + "$", re.IGNORECASE)
@@ -327,8 +329,22 @@ class CoreBaseHandler(CoreBase):
                         "successfully loaded [%s] by [%s] from [%s]",
                         username, *source)
                     await user.login()
+                    await self._audit_auth(user.name, source, None)
                     return user
         return None
+
+    async def _audit_auth(self, name, source, amr):
+        """
+        Record how an account authenticated (see :mod:`core4.util.authaudit`).
+        Must never break authentication, so failures are swallowed.
+        """
+        try:
+            method = core4.util.authaudit.method_of(
+                source[1] if source else None)
+            await core4.util.authaudit.record(
+                self.config.sys.auth_audit.connect_async(), name, method, amr)
+        except Exception:
+            self.logger.warning("auth audit failed for [%s]", name)
 
     async def load_mfa(self, user):
         """

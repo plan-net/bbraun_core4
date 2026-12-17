@@ -12,6 +12,7 @@ sys:
   handler: !connect mongodb://sys.handler
   job: !connect mongodb://sys.job
   journal: !connect mongodb://sys.journal
+  auth_audit: !connect mongodb://sys.auth_audit
   lock: !connect mongodb://sys.lock
   log: !connect mongodb://sys.log
   mfa: !connect mongodb://sys.mfa
