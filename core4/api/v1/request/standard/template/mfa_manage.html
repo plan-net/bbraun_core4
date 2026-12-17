@@ -25,6 +25,15 @@
     table { width: 100%; border-collapse: collapse; }
     th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #2c2c2c; }
     th { color: #9aa; font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .03em; }
+    th.sort { cursor: pointer; user-select: none; }
+    th.sort:hover { color: var(--green); }
+    th.sort span { color: var(--green); margin-left: 4px; }
+    #search {
+      width: 320px; max-width: 100%; margin: 0 0 14px;
+      padding: 8px 12px; border: 1px solid #444; border-radius: 6px;
+      background: #262626; color: #e6e6e6; font: inherit;
+    }
+    #search:focus { outline: none; border-color: var(--green); }
     tr:hover td { background: #262626; }
     .tag {
       display: inline-block; padding: 2px 8px; border-radius: 10px;
@@ -63,11 +72,16 @@
       sign in and are not shown. Reset removes an account's second factor; it
       then sets 2FA up again at the next sign-in.
     </p>
+    <input id="search" type="text" placeholder="Search name or real name…"
+      oninput="render()" autocomplete="off" />
     <table>
       <thead>
         <tr>
-          <th>Name</th><th>Real name</th><th>2FA</th>
-          <th>Last method</th><th>Actions</th>
+          <th class="sort" onclick="sortBy('name')">Name<span data-s="name"></span></th>
+          <th class="sort" onclick="sortBy('realname')">Real name<span data-s="realname"></span></th>
+          <th class="sort" onclick="sortBy('state')">2FA<span data-s="state"></span></th>
+          <th class="sort" onclick="sortBy('last_method')">Last method<span data-s="last_method"></span></th>
+          <th>Actions</th>
         </tr>
       </thead>
       <tbody id="rows">
@@ -96,33 +110,62 @@
       el._t = setTimeout(function () { el.style.display = 'none'; }, 4000);
     }
 
+    var USERS = [];
+    var SORT = { col: 'name', dir: 1 };  // dir 1 asc, -1 desc
+
     function load() {
       fetch(BASE + '/mfa/manage?data=1', { credentials: 'same-origin' })
         .then(function (r) { return r.json(); })
         .then(function (j) {
-          var users = (j.data && j.data.users) || [];
-          var tb = document.getElementById('rows');
-          if (!users.length) {
-            tb.innerHTML = '<tr><td colspan="5" class="muted">No person accounts.</td></tr>';
-            return;
-          }
-          tb.innerHTML = users.map(function (u) {
-            var tag = '<span class="tag ' + esc(u.state) + '">' + esc(u.state) + '</span>';
-            var cop = u.cop ? ' <span class="tag cop">cop</span>' : '';
-            var n = esc(u.name);
-            return '<tr>'
-              + '<td>' + n + cop + '</td>'
-              + '<td class="muted">' + esc(u.realname) + '</td>'
-              + '<td>' + tag + '</td>'
-              + '<td class="muted">' + (esc(u.last_method) || '&mdash;') + '</td>'
-              + '<td>'
-              + '<button onclick="act(\'' + n + '\',\'require_enroll\')">Require 2FA</button>'
-              + '<button onclick="act(\'' + n + '\',\'logout\')">Force logout</button>'
-              + '<button class="danger" onclick="act(\'' + n + '\',\'reset\')">Reset 2FA</button>'
-              + '</td></tr>';
-          }).join('');
+          USERS = (j.data && j.data.users) || [];
+          render();
         })
         .catch(function () { toast('Failed to load list.', true); });
+    }
+
+    function sortBy(col) {
+      if (SORT.col === col) { SORT.dir = -SORT.dir; }
+      else { SORT.col = col; SORT.dir = 1; }
+      render();
+    }
+
+    function render() {
+      var q = (document.getElementById('search').value || '').toLowerCase();
+      var list = USERS.filter(function (u) {
+        return !q || (u.name + ' ' + (u.realname || '')).toLowerCase().indexOf(q) >= 0;
+      });
+      list.sort(function (a, b) {
+        var x = (a[SORT.col] || '').toString().toLowerCase();
+        var y = (b[SORT.col] || '').toString().toLowerCase();
+        return x < y ? -SORT.dir : x > y ? SORT.dir : 0;
+      });
+      // Sortpfeil anzeigen
+      var spans = document.querySelectorAll('th.sort span');
+      for (var i = 0; i < spans.length; i++) {
+        spans[i].textContent =
+          spans[i].getAttribute('data-s') === SORT.col
+            ? (SORT.dir > 0 ? '↑' : '↓') : '';
+      }
+      var tb = document.getElementById('rows');
+      if (!list.length) {
+        tb.innerHTML = '<tr><td colspan="5" class="muted">No matching accounts.</td></tr>';
+        return;
+      }
+      tb.innerHTML = list.map(function (u) {
+        var tag = '<span class="tag ' + esc(u.state) + '">' + esc(u.state) + '</span>';
+        var cop = u.cop ? ' <span class="tag cop">cop</span>' : '';
+        var n = esc(u.name);
+        return '<tr>'
+          + '<td>' + n + cop + '</td>'
+          + '<td class="muted">' + esc(u.realname) + '</td>'
+          + '<td>' + tag + '</td>'
+          + '<td class="muted">' + (esc(u.last_method) || '&mdash;') + '</td>'
+          + '<td>'
+          + '<button onclick="act(\'' + n + '\',\'require_enroll\')">Require 2FA</button>'
+          + '<button onclick="act(\'' + n + '\',\'logout\')">Force logout</button>'
+          + '<button class="danger" onclick="act(\'' + n + '\',\'reset\')">Reset 2FA</button>'
+          + '</td></tr>';
+      }).join('');
     }
 
     function act(user, action) {
