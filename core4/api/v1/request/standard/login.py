@@ -10,6 +10,8 @@ import re
 
 import core4.queue.helper.functool
 import core4.queue.helper.job
+import core4.util.mfa
+import core4.util.node
 from core4.api.v1.request.main import CoreRequestHandler
 from core4.api.v1.request.role.model import CoreRole
 from core4.api.v1.request.store import CoreStore
@@ -122,19 +124,57 @@ class LoginHandler(CoreRequestHandler):
             self.current_user = user.name
             # await user.login()
             return {"token": token}
-        # Passwort stimmte, aber das Konto verlangt einen zweiten Faktor:
-        # verify_user hat den Nutzer vorgemerkt und KEIN volles Token vergeben.
-        # Statt 401 ein kurzlebiges Zwischen-Token (Zweck "mfa", kein Cookie,
-        # kein token-Header) ausgeben. Der zweite Faktor wird an /mfa/verify
-        # gegen ein volles Zugangs-Token getauscht.
+        # Passwort stimmte, aber das Konto verlangt einen zweiten Faktor oder
+        # muss ihn erst einrichten. verify_user hat den Nutzer vorgemerkt und
+        # KEIN volles Token vergeben.
         pending = getattr(self, "mfa_pending", None)
-        if pending is not None:
-            secs = self.config.api.mfa.token_expiration
-            mfa_token = self.create_jwt(
-                secs, {"name": pending.name, "purpose": "mfa"})
-            self.logger.info("issued mfa token for user [%s]", pending.name)
-            return {"mfa_required": True, "mfa_token": mfa_token}
-        return None
+        if pending is None:
+            return None
+        mfa_doc = getattr(self, "mfa_doc", None)
+        if core4.util.mfa.enroll_pending(mfa_doc):
+            return await self._start_enrollment(pending)
+        # Zweiter Faktor vorhanden: kurzlebiges Zwischen-Token (Zweck "mfa",
+        # kein Cookie, kein token-Header). Der Code wird an /mfa/verify gegen
+        # ein volles Zugangs-Token getauscht.
+        secs = self.config.api.mfa.token_expiration
+        mfa_token = self.create_jwt(
+            secs, {"name": pending.name, "purpose": "mfa"})
+        self.logger.info("issued mfa token for user [%s]", pending.name)
+        return {"mfa_required": True, "mfa_token": mfa_token}
+
+    async def _start_enrollment(self, user):
+        # Erst-Einrichtung auf der Login-Seite: ein frisches TOTP-Geheimnis
+        # erzeugen, als "pending" (enrolled=False) ablegen und zusammen mit
+        # einem kurzlebigen Einrichtungs-Token (Zweck "enroll") an die Seite
+        # geben. Bestaetigt wird an /mfa/enroll/verify.
+        secret_key = self.config.api.mfa.secret_key
+        try:
+            totp_secret = core4.util.mfa.new_totp_secret()
+            enc = core4.util.mfa.encrypt_secret(secret_key, totp_secret)
+        except core4.util.mfa.MfaError as exc:
+            self.logger.error("mfa enrollment not possible: %s", exc)
+            raise HTTPError(500, "MFA is not configured on this server")
+        coll = self.config.sys.mfa.connect_async()
+        now = core4.util.node.mongo_now()
+        await coll.update_one(
+            {"_id": user._id},
+            {"$set": {"totp_secret": enc, "enrolled": False,
+                      "last_step": 0, "attempts": 0, "locked_until": None,
+                      "updated": now},
+             "$setOnInsert": {"created": now}},
+            upsert=True)
+        secs = self.config.api.mfa.enroll_expiration
+        enroll_token = self.create_jwt(
+            secs, {"name": user.name, "purpose": "enroll"})
+        uri = core4.util.mfa.provisioning_uri(
+            totp_secret, user.name, self.config.api.mfa.issuer)
+        self.logger.info("started mfa enrollment for user [%s]", user.name)
+        return {
+            "enroll_required": True,
+            "enroll_token": enroll_token,
+            "provisioning_uri": uri,
+            "secret": totp_secret,
+        }
 
     async def put(self):
         """

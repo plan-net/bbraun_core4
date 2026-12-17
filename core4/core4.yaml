@@ -125,6 +125,7 @@ api:
     secret_key: ~
     issuer: core4
     token_expiration: 300  # 5 min Zwischen-Token (Zweck "mfa")
+    enroll_expiration: 900  # 15 min Einrichtungs-Token (Zweck "enroll")
     window: 1  # +/- 1 Zeitschritt (30 s) Drifttoleranz
     max_attempts: 5
     lockout: 900  # 15 min Sperre nach zu vielen Fehlversuchen

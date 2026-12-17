@@ -1,16 +1,19 @@
 """Zweiter Faktor (TOTP) in der Core4-Anmeldung.
 
-Der Ablauf: Passwort stimmt -> KEIN volles Token, sondern ein kurzlebiges
-Zwischen-Token (Zweck "mfa"). Erst ein gueltiger TOTP- oder Notfall-Code an
-/mfa/verify tauscht es gegen ein volles Zugangs-Token (mit amr-Nachweis).
+Der Ablauf, beide Stufen auf der Login-Seite:
+
+* Admin schaltet an einem Konto ``enroll_required``.
+* Naechster Login: Passwort richtig -> der Server liefert statt eines vollen
+  Tokens QR-Daten und ein ``enroll_token``. Ein Code an /mfa/enroll/verify
+  schliesst die Einrichtung ab und schaltet ``mfa_required`` an.
+* Danach: Passwort richtig -> ``mfa_token`` (kein Vollzugriff). Ein Code an
+  /mfa/verify tauscht es gegen ein volles Zugangs-Token mit ``amr``.
 
 Belegt wird:
-* Einrichtung (enroll) und voller zweistufiger Login,
+* Einrichtung auf der Login-Seite und voller zweistufiger Login,
 * Passwort allein oeffnet KEINEN geschuetzten Endpunkt,
-* ein altes Passwort-Token (amr nur "pwd") wird nach Einschalten von
-  mfa_required abgelehnt,
+* ein altes Passwort-Token (amr nur "pwd") wird nach mfa_required abgelehnt,
 * falscher Code -> 401, derselbe Code nicht zweimal (Replay),
-* Notfall-Code genau einmal,
 * Sperre nach zu vielen Fehlversuchen,
 * Maschinenkonto (service) ohne zweiten Faktor,
 * normaler Login ohne MFA bleibt unveraendert.
@@ -21,6 +24,7 @@ import os
 import jwt
 import pyotp
 import pytest
+from bson.objectid import ObjectId
 
 import core4.base.main
 from tests.api.test_test import setup, core4api, mongodb
@@ -67,25 +71,43 @@ async def _make_user(core4api, name="mfauser", pw="password"):
     return rv.json()["data"]["_id"]
 
 
-async def _enroll(core4api, name, pw):
-    """Legt den Nutzer an, richtet TOTP ein und schaltet mfa_required an.
-    Gibt das TOTP-Geheimnis und die Notfall-Codes zurueck."""
+async def _enroll(core4api, mongodb, name="mfauser", pw="password"):
+    """Legt den Nutzer an, schaltet enroll_required und richtet TOTP ueber den
+    Login-Seiten-Flow ein. Gibt (user_id, secret) zurueck. mfa_required ist
+    danach an."""
     user_id = await _make_user(core4api, name, pw)
-    await core4api.login(name, pw)                 # volles Token, amr ["pwd"]
-    rv = await core4api.get("/core4/api/v1/mfa/enroll")
-    assert rv.code == 200, "enroll start fehlgeschlagen (%s)" % rv.code
-    secret = rv.json()["data"]["secret"]
-    recovery = rv.json()["data"]["recovery_codes"]
-    assert len(recovery) == 10
-    code = pyotp.TOTP(secret).now()
-    rv = await core4api.post("/core4/api/v1/mfa/enroll", json={"code": code})
-    assert rv.code == 200, "enroll confirm fehlgeschlagen (%s)" % rv.code
+    mongodb["sys.mfa"].update_one(
+        {"_id": ObjectId(user_id)},
+        {"$set": {"enroll_required": True}}, upsert=True)
     core4api.token = None
-    return user_id, secret, recovery
+    rv = await core4api.get(
+        "/core4/api/v1/login?username=%s&password=%s" % (name, pw))
+    assert rv.code == 200
+    data = rv.json()["data"]
+    assert data.get("enroll_required") is True
+    assert data.get("token") is None, "Einrichtung gab schon ein volles Token"
+    secret = data["secret"]
+    etoken = data["enroll_token"]
+    code = pyotp.TOTP(secret).now()
+    rv = await core4api.post("/core4/api/v1/mfa/enroll/verify",
+                             json={"enroll_token": etoken, "code": code})
+    assert rv.code == 200, "enroll/verify fehlgeschlagen: %s" % rv.json()
+    assert rv.json()["data"]["token"]
+    core4api.token = None
+    return user_id, secret
 
 
-async def test_voller_zweistufiger_login(core4api):
-    _, secret, _ = await _enroll(core4api, "mfauser", "password")
+async def test_einrichtung_auf_login_seite(core4api, mongodb):
+    """Erst-Einrichtung liefert direkt ein nutzbares Vollzugriff-Token."""
+    _, secret = await _enroll(core4api, mongodb, "mfauser", "password")
+    # das Token aus enroll/verify ist bereits voll -> gegenprobe per neuem Login
+    rv = await core4api.get(
+        "/core4/api/v1/login?username=mfauser&password=password")
+    assert rv.json()["data"].get("mfa_required") is True
+
+
+async def test_voller_zweistufiger_login(core4api, mongodb):
+    _, secret = await _enroll(core4api, mongodb, "mfauser", "password")
     # Passwort allein -> Zwischen-Token, KEIN volles Token
     rv = await core4api.get(
         "/core4/api/v1/login?username=mfauser&password=password")
@@ -101,34 +123,33 @@ async def test_voller_zweistufiger_login(core4api):
     assert rv.code == 200, "mfa verify schlug fehl (%s)" % rv.code
     token = rv.json()["data"]["token"]
     assert token
-    # volles Token oeffnet einen geschuetzten Endpunkt
     core4api.token = token
     rv = await core4api.get("/core4/api/v1/profile")
     assert rv.code == 200
     assert rv.json()["data"]["name"] == "mfauser"
 
 
-async def test_passwort_allein_kein_zugriff(core4api):
-    """Ein reines Passwort (Basic/Parameter) darf an einem geschuetzten
-    Endpunkt keinen Zugriff geben, sobald MFA an ist."""
-    await _enroll(core4api, "mfauser", "password")
+async def test_passwort_allein_kein_zugriff(core4api, mongodb):
+    """Ein reines Passwort (Parameter) darf an einem geschuetzten Endpunkt
+    keinen Zugriff geben, sobald MFA an ist."""
+    await _enroll(core4api, mongodb, "mfauser", "password")
     core4api.token = None
     rv = await core4api.get(
         "/core4/api/v1/profile?username=mfauser&password=password")
     assert rv.code == 401
 
 
-async def test_altes_passwort_token_abgelehnt(core4api):
+async def test_altes_passwort_token_abgelehnt(core4api, mongodb):
     """Ein Zugangs-Token ohne zweiten Faktor (amr nur 'pwd') wird nach dem
     Einschalten von mfa_required abgelehnt."""
-    await _enroll(core4api, "mfauser", "password")
+    await _enroll(core4api, mongodb, "mfauser", "password")
     core4api.token = _mint("mfauser", purpose="access", amr=["pwd"])
     rv = await core4api.get("/core4/api/v1/profile")
     assert rv.code == 401
 
 
-async def test_falscher_code_und_replay(core4api):
-    _, secret, _ = await _enroll(core4api, "mfauser", "password")
+async def test_falscher_code_und_replay(core4api, mongodb):
+    _, secret = await _enroll(core4api, mongodb, "mfauser", "password")
 
     async def _mfa_token():
         rv = await core4api.get(
@@ -153,28 +174,8 @@ async def test_falscher_code_und_replay(core4api):
     assert rv.code == 401, "derselbe Code wurde zweimal akzeptiert"
 
 
-async def test_notfall_code_genau_einmal(core4api):
-    _, _, recovery = await _enroll(core4api, "mfauser", "password")
-    one = recovery[0]
-
-    async def _mfa_token():
-        rv = await core4api.get(
-            "/core4/api/v1/login?username=mfauser&password=password")
-        return rv.json()["data"]["mfa_token"]
-
-    rv = await core4api.post("/core4/api/v1/mfa/verify",
-                             json={"mfa_token": await _mfa_token(),
-                                   "recovery": one})
-    assert rv.code == 200
-    # derselbe Notfall-Code ein zweites Mal -> 401
-    rv = await core4api.post("/core4/api/v1/mfa/verify",
-                             json={"mfa_token": await _mfa_token(),
-                                   "recovery": one})
-    assert rv.code == 401
-
-
-async def test_sperre_nach_fehlversuchen(core4api):
-    _, secret, _ = await _enroll(core4api, "mfauser", "password")
+async def test_sperre_nach_fehlversuchen(core4api, mongodb):
+    _, secret = await _enroll(core4api, mongodb, "mfauser", "password")
 
     async def _mfa_token():
         rv = await core4api.get(
@@ -198,7 +199,6 @@ async def test_service_konto_ohne_zweiten_faktor(core4api, mongodb):
     """Ein Maschinenkonto (service) meldet sich mit Passwort/Token ohne
     zweiten Faktor an, auch wenn mfa_required gesetzt ist."""
     user_id = await _make_user(core4api, "svc", "password")
-    from bson.objectid import ObjectId
     mongodb["sys.mfa"].insert_one({
         "_id": ObjectId(user_id),
         "mfa_required": True,

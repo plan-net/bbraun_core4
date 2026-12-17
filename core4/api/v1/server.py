@@ -45,7 +45,7 @@ from core4.api.v1.request.standard.event import EventWatch
 from core4.api.v1.request.standard.event import QueueWatch
 from core4.api.v1.request.standard.login import LoginHandler
 from core4.api.v1.request.standard.mfa import MfaVerifyHandler
-from core4.api.v1.request.standard.mfa import MfaEnrollHandler
+from core4.api.v1.request.standard.mfa import MfaEnrollVerifyHandler
 from core4.api.v1.request.standard.logout import LogoutHandler
 from core4.api.v1.request.standard.profile import ProfileHandler
 from core4.api.v1.request.standard.setting import SettingHandler
@@ -120,7 +120,8 @@ class CoreApiServer(CoreApiContainer):
         (r"/login", LoginHandler),
         (r"/reset", LoginHandler),
         (r"/mfa/verify", MfaVerifyHandler, None, "MfaVerifyHandler"),
-        (r"/mfa/enroll", MfaEnrollHandler, None, "MfaEnrollHandler"),
+        (r"/mfa/enroll/verify", MfaEnrollVerifyHandler, None,
+         "MfaEnrollVerifyHandler"),
         (r"/logout", LogoutHandler),
 
         (r"/profile", ProfileHandler),

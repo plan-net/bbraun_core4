@@ -156,6 +156,19 @@ def requires_mfa(doc):
     return bool(doc.get("mfa_required") and doc.get("enrolled"))
 
 
+def enroll_pending(doc):
+    """
+    ``True`` if this account must set up its second factor at the next login
+    (admin switched ``enroll_required`` on and it is not enrolled yet). A
+    ``service`` account never enrolls.
+    """
+    if not doc:
+        return False
+    if doc.get("service"):
+        return False
+    return bool(doc.get("enroll_required") and not doc.get("enrolled"))
+
+
 def is_locked(doc):
     """``True`` while the account is in its failed-attempt lockout window."""
     if not doc:

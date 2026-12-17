@@ -10,9 +10,14 @@ Second-factor (TOTP) endpoints for the core4 login.
 
 * ``POST /core4/api/v1/mfa/verify`` exchanges the short-lived ``mfa``
   intermediate token (issued by :class:`.LoginHandler` after a correct
-  password) plus a TOTP or recovery code for a full access token.
-* ``GET /core4/api/v1/mfa/enroll`` and ``POST /core4/api/v1/mfa/enroll`` let a
-  logged-in user set up TOTP for their own account.
+  password) plus a TOTP code for a full access token.
+* ``POST /core4/api/v1/mfa/enroll/verify`` finishes the first-time setup: it
+  takes the short-lived ``enroll`` token (also issued by the login after a
+  correct password when the account has ``enroll_required``) plus a TOTP code,
+  switches ``mfa_required`` on and returns a full access token.
+
+Both run without a prior session (``protected = False``); they authenticate
+with their own single-purpose token and check its ``purpose`` themselves.
 
 The per-account state lives in ``sys.mfa`` (see :mod:`core4.util.mfa`).
 """
@@ -26,10 +31,36 @@ from core4.api.v1.request.main import CoreRequestHandler
 from core4.api.v1.request.role.model import CoreRole
 
 
+async def _load_user(handler, token, want_purpose):
+    """
+    Shared front door for both endpoints: parse a single-purpose token, check
+    its purpose and load the account.
+
+    :return: ``(user, mfa_doc, coll)``
+    :raises HTTPError: 401 on a wrong/expired token or unknown account
+    """
+    payload = handler.parse_token(token)  # {} on expired; 500 on forged
+    if payload.get("purpose") != want_purpose:
+        handler.logger.warning("mfa rejected: purpose [%s] != [%s]",
+                               payload.get("purpose"), want_purpose)
+        raise HTTPError(401)
+    name = payload.get("name")
+    if not name:
+        raise HTTPError(401)
+    username = re.compile("^" + re.escape(name) + "$", re.IGNORECASE)
+    user = await CoreRole.find_one(name=username)
+    if user is None:
+        handler.logger.warning("mfa: user [%s] not found", name)
+        raise HTTPError(401)
+    coll = handler.config.sys.mfa.connect_async()
+    mfa_doc = await core4.util.mfa.load(coll, user._id)
+    return user, mfa_doc, coll
+
+
 class MfaVerifyHandler(CoreRequestHandler):
     """
     Second step of the login: exchange the ``mfa`` intermediate token and a
-    second factor for a full access token.
+    TOTP code for a full access token.
     """
     title = "MFA Verify Handler"
     author = "mra"
@@ -42,8 +73,7 @@ class MfaVerifyHandler(CoreRequestHandler):
 
         Parameters:
             - mfa_token (str): the intermediate token from ``/login``
-            - code (str): a TOTP code, or
-            - recovery (str): a one-time recovery code
+            - code (str): a TOTP code
 
         Returns:
             data element with the full access ``token``
@@ -53,154 +83,92 @@ class MfaVerifyHandler(CoreRequestHandler):
         """
         mfa_token = self.get_argument("mfa_token", default=None)
         code = self.get_argument("code", default=None)
-        recovery = self.get_argument("recovery", default=None)
-        if not mfa_token or (not code and not recovery):
+        if not mfa_token or not code:
             raise HTTPError(400)
-        # parse_token: {} on expired -> no name -> 401; raises 500 on a forged
-        # signature.
-        payload = self.parse_token(mfa_token)
-        if payload.get("purpose") != "mfa":
-            self.logger.warning("mfa verify rejected: purpose [%s]",
-                                payload.get("purpose"))
-            raise HTTPError(401)
-        name = payload.get("name")
-        if not name:
-            raise HTTPError(401)
-        username = re.compile("^" + re.escape(name) + "$", re.IGNORECASE)
-        user = await CoreRole.find_one(name=username)
-        if user is None:
-            self.logger.warning("mfa verify: user [%s] not found", name)
-            raise HTTPError(401)
-
-        coll = self.config.sys.mfa.connect_async()
-        mfa_doc = await core4.util.mfa.load(coll, user._id)
+        user, mfa_doc, coll = await _load_user(self, mfa_token, "mfa")
         if not core4.util.mfa.requires_mfa(mfa_doc):
-            # Konto verlangt gar kein MFA -> an dieser Stelle nichts zu tun.
-            self.logger.warning("mfa verify: account [%s] has no mfa", name)
+            self.logger.warning("mfa verify: account [%s] has no mfa",
+                                user.name)
             raise HTTPError(401)
         if core4.util.mfa.is_locked(mfa_doc):
-            self.logger.warning("mfa verify: account [%s] is locked", name)
+            self.logger.warning("mfa verify: account [%s] is locked",
+                                user.name)
             raise HTTPError(401)
 
-        amr = None
-        if code:
-            secret = core4.util.mfa.decrypt_secret(
-                self.config.api.mfa.secret_key, mfa_doc["totp_secret"])
-            window = self.config.api.mfa.window
-            step = core4.util.mfa.verify_totp(secret, code, window=window)
-            if step is not None and await core4.util.mfa.record_success(
-                    coll, user._id, step):
-                amr = ["pwd", "otp"]
-        if amr is None and recovery:
-            if await core4.util.mfa.consume_recovery(coll, user._id, recovery):
-                amr = ["pwd", "recovery"]
-
-        if amr is None:
+        secret = core4.util.mfa.decrypt_secret(
+            self.config.api.mfa.secret_key, mfa_doc["totp_secret"])
+        step = core4.util.mfa.verify_totp(
+            secret, code, window=self.config.api.mfa.window)
+        if step is None or not await core4.util.mfa.record_success(
+                coll, user._id, step):
             locked = await core4.util.mfa.record_failure(
                 coll, user._id,
                 self.config.api.mfa.max_attempts,
                 self.config.api.mfa.lockout)
-            self.logger.warning(
-                "mfa verify failed for [%s]%s", name,
-                " (now locked)" if locked else "")
+            self.logger.warning("mfa verify failed for [%s]%s", user.name,
+                                " (now locked)" if locked else "")
             raise HTTPError(401)
 
-        token = self.create_token(user.name, amr=amr)
+        token = self.create_token(user.name, amr=["pwd", "otp"])
         self.current_user = user.name
         await user.login()
-        self.logger.info("mfa verify ok for [%s] via %s", name, amr)
+        self.logger.info("mfa verify ok for [%s]", user.name)
         return self.reply({"token": token})
 
 
-class MfaEnrollHandler(CoreRequestHandler):
+class MfaEnrollVerifyHandler(CoreRequestHandler):
     """
-    Let the logged-in user set up TOTP for their own account.
-
-    ``GET`` starts enrollment and returns the provisioning URI, the secret and
-    the one-time recovery codes (shown once). ``POST`` confirms a TOTP code and
-    switches ``mfa_required`` on.
+    Finish first-time TOTP setup from the login page: take the ``enroll`` token
+    and a TOTP code, switch ``mfa_required`` on and return a full access token.
     """
-    title = "MFA Enroll Handler"
+    title = "MFA Enroll Verify Handler"
     author = "mra"
-
-    async def get(self):
-        """
-        Start TOTP enrollment for the current user.
-
-        Returns:
-            data element with ``provisioning_uri``, ``secret`` and
-            ``recovery_codes`` (shown only here, store them safely)
-
-        Raises:
-            400: MFA is not configured on this server (no encryption key)
-        """
-        secret_key = self.config.api.mfa.secret_key
-        try:
-            # fail early and clearly if the server has no encryption key
-            core4.util.mfa.encrypt_secret(secret_key, "TESTTESTTESTTEST")
-        except core4.util.mfa.MfaError as exc:
-            raise HTTPError(400, str(exc))
-
-        totp_secret = core4.util.mfa.new_totp_secret()
-        clear_codes, hashed_codes = core4.util.mfa.generate_recovery_codes()
-        enc = core4.util.mfa.encrypt_secret(secret_key, totp_secret)
-        coll = self.config.sys.mfa.connect_async()
-        # pending enrollment: stored but not yet required until POST confirms
-        await coll.update_one(
-            {"_id": self.user._id},
-            {"$set": {
-                "totp_secret": enc,
-                "recovery_codes": hashed_codes,
-                "enrolled": False,
-                "mfa_required": False,
-                "last_step": 0,
-                "attempts": 0,
-                "locked_until": None,
-                "updated": core4.util.node.mongo_now(),
-            },
-             "$setOnInsert": {"created": core4.util.node.mongo_now()}},
-            upsert=True)
-        uri = core4.util.mfa.provisioning_uri(
-            totp_secret, self.user.name, self.config.api.mfa.issuer)
-        self.logger.info("mfa enrollment started for [%s]", self.user.name)
-        return self.reply({
-            "provisioning_uri": uri,
-            "secret": totp_secret,
-            "recovery_codes": clear_codes,
-        })
+    protected = False
 
     async def post(self):
         """
-        Confirm enrollment with a TOTP code and switch ``mfa_required`` on.
+        Methods:
+            POST /core4/api/v1/mfa/enroll/verify
 
         Parameters:
+            - enroll_token (str): the setup token from ``/login``
             - code (str): a TOTP code from the authenticator app
 
+        Returns:
+            data element with the full access ``token``
+
         Raises:
-            400: no pending enrollment, or no code
-            401: the code is wrong
+            401: Unauthorized (wrong/expired token or code)
         """
+        enroll_token = self.get_argument("enroll_token", default=None)
         code = self.get_argument("code", default=None)
-        if not code:
-            raise HTTPError(400, "code required")
-        coll = self.config.sys.mfa.connect_async()
-        mfa_doc = await core4.util.mfa.load(coll, self.user._id)
+        if not enroll_token or not code:
+            raise HTTPError(400)
+        user, mfa_doc, coll = await _load_user(self, enroll_token, "enroll")
         if not mfa_doc or not mfa_doc.get("totp_secret"):
-            raise HTTPError(400, "no pending enrollment")
+            self.logger.warning("enroll verify: no pending secret for [%s]",
+                                user.name)
+            raise HTTPError(401)
+
         secret = core4.util.mfa.decrypt_secret(
             self.config.api.mfa.secret_key, mfa_doc["totp_secret"])
         step = core4.util.mfa.verify_totp(
             secret, code, window=self.config.api.mfa.window)
         if step is None:
-            raise HTTPError(401, "wrong code")
-        # last_step bewusst NICHT auf den Bestaetigungs-Schritt setzen: sonst
-        # ist der erste echte Login im selben 30-Sekunden-Fenster (gleicher
-        # Code) durch den Replay-Schutz blockiert. Der Replay-Schutz greift ab
-        # dem ersten verbrauchten Login-Schritt.
+            self.logger.warning("enroll verify: wrong code for [%s]",
+                                user.name)
+            raise HTTPError(401)
+        # mfa_required an, enroll_required aus, enrolled gesetzt. last_step
+        # bewusst NICHT auf den Bestaetigungs-Schritt (sonst blockiert der
+        # Replay-Schutz den ersten Login im selben 30-s-Fenster).
         await coll.update_one(
-            {"_id": self.user._id},
+            {"_id": user._id},
             {"$set": {"enrolled": True, "mfa_required": True,
+                      "enroll_required": False,
                       "updated": core4.util.node.mongo_now()}})
-        self.logger.info("mfa enrollment confirmed for [%s], mfa_required on",
-                         self.user.name)
-        return self.reply("OK")
+        token = self.create_token(user.name, amr=["pwd", "otp"])
+        self.current_user = user.name
+        await user.login()
+        self.logger.info("mfa enrollment finished for [%s], mfa_required on",
+                         user.name)
+        return self.reply({"token": token})

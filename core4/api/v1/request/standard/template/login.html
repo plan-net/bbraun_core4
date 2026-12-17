@@ -138,21 +138,28 @@
                       :error-messages="errors.collect('Password')" data-vv-as="Password" data-vv-name="Password"
                       v-validate="'required|min:3|auth'" :append-icon="iconEye"
                       @click:append="passwordVisible = !passwordVisible" :type="passwordVisible ? 'text' : 'password'"
-                      :disabled="mfaRequired">
-                    <v-text-field v-if="mfaRequired" outlined ref="codeField" v-model="code"
+                      :disabled="mfaRequired || enrollRequired">
+                    <div v-if="enrollRequired" class="text-center mb-3">
+                      <div class="bbraun-title" style="font-size:1rem;">Set up two-factor</div>
+                      <div class="caption mb-2">Scan with your authenticator app, then enter the code.</div>
+                      <div ref="qr" id="qr" style="display:inline-block;"></div>
+                      <div class="caption mt-2">or enter this secret manually:</div>
+                      <code>{{ secret }}</code>
+                    </div>
+                    <v-text-field v-if="mfaRequired || enrollRequired" outlined ref="codeField" v-model="code"
                       label="Authenticator code" type="text" inputmode="numeric"
-                      autocomplete="one-time-code" maxlength="10" hint="6-digit code or a recovery code"
+                      autocomplete="one-time-code" maxlength="10" hint="6-digit code from your app"
                       persistent-hint :error-messages="codeError ? [codeError] : []"
                       @keyup.enter="onLogin"></v-text-field>
                   </v-card-text>
                   <v-card-actions>
                     <v-layout column>
                       <v-btn class="mb-3" ref="button" color="primary" block
-                        :disabled="!mfaRequired && errors.any()" type="submit">
-                        {{ mfaRequired ? 'Verify' : 'Login' }}
+                        :disabled="!(mfaRequired || enrollRequired) && errors.any()" type="submit">
+                        {{ enrollRequired ? 'Activate' : (mfaRequired ? 'Verify' : 'Login') }}
                       </v-btn>
                       <div></div>
-                      <v-btn v-if="!mfaRequired" @click="toReset()" text block>Forgot password</v-btn>
+                      <v-btn v-if="!(mfaRequired || enrollRequired)" @click="toReset()" text block>Forgot password</v-btn>
                     </v-layout>
                   </v-card-actions>
                 </v-card>
@@ -224,6 +231,7 @@
   <script src="//core4.bi.plan-net.com/assets/api/v1/cdn/widgets-4.0.min.js">
   </script>
   <script src="//cdnjs.cloudflare.com/ajax/libs/vee-validate/2.2.15/vee-validate.js"></script>
+  <script src="//cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script>
     Vue.use(VeeValidate, {
       mode: "eager",
@@ -258,7 +266,14 @@
           mfaRequired: false,
           mfaToken: null,
           code: null,
-          codeError: null
+          codeError: null,
+          // Erst-Einrichtung (enroll_required): nach korrektem Passwort liefert
+          // der Server QR-Daten und ein enroll_token. Die Seite zeigt den QR,
+          // der Nutzer scannt und bestaetigt mit einem Code.
+          enrollRequired: false,
+          enrollToken: null,
+          provisioningUri: null,
+          secret: null
         };
       },
       computed: {
@@ -336,9 +351,45 @@
             window.location.assign(next);
           });
         },
+        mfaEnrollVerify() {
+          // Einrichtung abschliessen: enroll_token + Code -> volles Token.
+          const url = "{{ login_url }}".replace('/login', '/mfa/enroll/verify');
+          const { enrollToken, code } = this;
+          var instance = axios.create();
+          delete instance.defaults.headers.common['Authorization'];
+          return instance
+            .post(url, { enroll_token: enrollToken, code: code })
+            .then(result => {
+              window.localStorage.setItem(
+                "user", JSON.stringify(result.data.data));
+              return result.data.data;
+            })
+            .catch(error => Promise.reject(error));
+        },
+        renderQr() {
+          // QR aus der provisioning_uri rendern (qrcodejs, siehe <script> unten)
+          this.$nextTick(function () {
+            var el = this.$refs.qr;
+            if (el && this.provisioningUri && window.QRCode) {
+              el.innerHTML = "";
+              new window.QRCode(el, {
+                text: this.provisioningUri, width: 180, height: 180
+              });
+            }
+            if (this.$refs.codeField) this.$refs.codeField.focus();
+          }.bind(this));
+        },
         onLogin() {
           this.errorLogin = false;
           this.codeError = null;
+          // Schritt 2b: Einrichtung bestaetigen
+          if (this.enrollRequired) {
+            this.mfaEnrollVerify().then(
+              val => this.redirectWithToken(val.token),
+              error => { this.codeError = "Code falsch oder abgelaufen."; }
+            );
+            return;
+          }
           // Schritt 2: Code gegen volles Token tauschen
           if (this.mfaRequired) {
             this.mfaVerify().then(
@@ -353,6 +404,15 @@
             if (!valid) return;
             this.login().then(
               val => {
+                if (val && val.enroll_required) {
+                  // Erst-Einrichtung: QR zeigen, Code-Feld einblenden
+                  this.enrollRequired = true;
+                  this.enrollToken = val.enroll_token;
+                  this.provisioningUri = val.provisioning_uri;
+                  this.secret = val.secret;
+                  this.renderQr();
+                  return;
+                }
                 if (val && val.mfa_required) {
                   // zweiter Faktor noetig: Code-Feld einblenden
                   this.mfaRequired = true;

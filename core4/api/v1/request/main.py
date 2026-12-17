@@ -301,13 +301,16 @@ class CoreBaseHandler(CoreBase):
             else:
                 if user and user.verify_password(password):
                     mfa_doc = await self.load_mfa(user)
-                    if core4.util.mfa.requires_mfa(mfa_doc):
+                    if (core4.util.mfa.requires_mfa(mfa_doc)
+                            or core4.util.mfa.enroll_pending(mfa_doc)):
                         # Passwort stimmt, aber das Konto verlangt einen zweiten
-                        # Faktor. Fail closed: KEIN Zugriff ueber das reine
-                        # Passwort, auch nicht an einem geschuetzten Endpunkt.
-                        # Den Nutzer nur vormerken, damit /login ein
-                        # Zwischen-Token ausgeben kann. Kein user.login() hier.
+                        # Faktor oder muss ihn erst einrichten. Fail closed:
+                        # KEIN Zugriff ueber das reine Passwort, auch nicht an
+                        # einem geschuetzten Endpunkt. Den Nutzer nur vormerken,
+                        # damit /login ein Zwischen- oder Einrichtungs-Token
+                        # ausgeben kann. Kein user.login() hier.
                         self.mfa_pending = user
+                        self.mfa_doc = mfa_doc
                         self.logger.debug(
                             "password ok for [%s], second factor required",
                             user.name)
