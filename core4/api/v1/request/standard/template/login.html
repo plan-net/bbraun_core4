@@ -138,7 +138,7 @@
                       :error-messages="errors.collect('Password')" data-vv-as="Password" data-vv-name="Password"
                       v-validate="'required|min:3|auth'" :append-icon="iconEye"
                       @click:append="passwordVisible = !passwordVisible" :type="passwordVisible ? 'text' : 'password'"
-                      :disabled="mfaRequired || enrollRequired">
+                      :disabled="mfaRequired || enrollRequired"></v-text-field>
                     <div v-if="enrollRequired" class="text-center mb-3">
                       <div class="bbraun-title" style="font-size:1rem;">Set up two-factor</div>
                       <div class="caption mb-2">Scan with your authenticator app, then enter the code.</div>
