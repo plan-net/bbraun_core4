@@ -284,6 +284,13 @@ async def test_manage_liste_admin(core4api):
     assert "admin" in names
 
 
+async def test_manage_seite_rendert(core4api):
+    """Die HTML-Seite selbst rendert (fange Template-Pfad-Fehler)."""
+    await core4api.login()  # admin (cop)
+    rv = await core4api.get("/core4/api/v1/mfa/manage")
+    assert rv.code == 200
+
+
 async def test_manage_nur_admin(core4api):
     """Ein normales Konto darf die MFA-Admin-Seite nicht sehen."""
     await _make_user(core4api, "plainuser3", "password")

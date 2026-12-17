@@ -265,7 +265,6 @@ class MfaManageHandler(CoreRequestHandler):
     """
     title = "MFA Management"
     author = "mra"
-    template_path = "template"
 
     async def get(self):
         if not self.user or not await self.user.is_admin():
