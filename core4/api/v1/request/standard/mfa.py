@@ -204,7 +204,8 @@ class MfaAdminHandler(CoreRequestHandler):
             raise HTTPError(403)
         name = self.get_argument("user", default=None)
         action = self.get_argument("action", default=None)
-        if not name or action not in ("require_enroll", "reset", "status"):
+        if not name or action not in (
+                "require_enroll", "reset", "status", "logout"):
             raise HTTPError(400)
         username = re.compile("^" + re.escape(name) + "$", re.IGNORECASE)
         target = await CoreRole.find_one(name=username)
@@ -233,6 +234,19 @@ class MfaAdminHandler(CoreRequestHandler):
                  "$setOnInsert": {"created": now}},
                 upsert=True)
             self.logger.info("admin [%s] set enroll_required for [%s]",
+                             self.user.name, target.name)
+            return self.reply("OK")
+        if action == "logout":
+            # Zwangsabmelden: Sperrmarke setzen. Jedes Token, das vor jetzt
+            # ausgestellt wurde, wird ab sofort abgelehnt (siehe
+            # core4.util.mfa.revoked in verify_user).
+            await coll.update_one(
+                {"_id": target._id},
+                {"$set": {"token_epoch": core4.util.node.now().timestamp(),
+                          "updated": now},
+                 "$setOnInsert": {"created": now}},
+                upsert=True)
+            self.logger.info("admin [%s] forced logout for [%s]",
                              self.user.name, target.name)
             return self.reply("OK")
         # reset

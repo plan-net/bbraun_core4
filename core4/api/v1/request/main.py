@@ -266,6 +266,13 @@ class CoreBaseHandler(CoreBase):
                     self.logger.warning(
                         "failed to load [%s] by [%s] from [%s]", username,
                         *source)
+                elif core4.util.mfa.revoked(
+                        await self.load_mfa(user), payload.get("timestamp")):
+                    # Admin hat das Konto zwangsabgemeldet: Tokens, die vor der
+                    # Sperrmarke ausgestellt wurden, gelten nicht mehr.
+                    self.logger.warning(
+                        "rejected token for [%s]: revoked (forced logout)",
+                        user.name)
                 elif not await self.verify_mfa(user, amr):
                     # Konto verlangt MFA, aber das Token traegt keinen zweiten
                     # Faktor (z. B. ein altes, reines Passwort-Token nach dem

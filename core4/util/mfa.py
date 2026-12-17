@@ -169,6 +169,30 @@ def enroll_pending(doc):
     return bool(doc.get("enroll_required") and not doc.get("enrolled"))
 
 
+def mfa_satisfied(doc, amr):
+    """
+    ``True`` if a token is good enough for this account's MFA setting (no MFA
+    required, or the token carries a second factor in ``amr``).
+    """
+    if not requires_mfa(doc):
+        return True
+    return bool(amr) and bool(set(amr) & SECOND_FACTOR_AMR)
+
+
+def revoked(doc, token_timestamp):
+    """
+    ``True`` if the token was issued before this account's revocation point
+    (``token_epoch``), i.e. an admin forced a logout afterwards. Tokens are
+    stateless, so this epoch is how a session is cut.
+    """
+    if not doc:
+        return False
+    epoch = doc.get("token_epoch")
+    if epoch is None:
+        return False
+    return (token_timestamp or 0) < epoch
+
+
 def is_locked(doc):
     """``True`` while the account is in its failed-attempt lockout window."""
     if not doc:

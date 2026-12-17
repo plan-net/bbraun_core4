@@ -243,6 +243,29 @@ async def test_admin_reset_entfernt_mfa(core4api, mongodb):
     assert rv.json()["data"].get("token"), "nach Reset kein voller Login"
 
 
+async def test_admin_zwangsabmelden(core4api):
+    """Admin-Logout macht bestehende Tokens des Kontos ungueltig; ein neuer
+    Login geht wieder."""
+    await _make_user(core4api, "kickuser", "password")  # admin bleibt
+    await core4api.login("kickuser", "password")
+    rv = await core4api.get("/core4/api/v1/profile")
+    assert rv.code == 200
+    old_token = core4api.token
+    # admin meldet das Konto zwangsab
+    await core4api.login()
+    rv = await core4api.post("/core4/api/v1/mfa/admin",
+                             json={"user": "kickuser", "action": "logout"})
+    assert rv.code == 200
+    # altes Token gilt nicht mehr
+    core4api.token = old_token
+    rv = await core4api.get("/core4/api/v1/profile")
+    assert rv.code != 200, "altes Token nach Zwangsabmelden noch gueltig"
+    # neuer Login funktioniert wieder
+    await core4api.login("kickuser", "password")
+    rv = await core4api.get("/core4/api/v1/profile")
+    assert rv.code == 200
+
+
 async def test_admin_nur_fuer_admin(core4api):
     """Ein normales Konto darf MFA nicht administrieren."""
     await _make_user(core4api, "plainuser", "password")

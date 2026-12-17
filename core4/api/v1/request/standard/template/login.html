@@ -144,7 +144,7 @@
                       <div class="caption mb-2">Scan with your authenticator app, then enter the code.</div>
                       <div ref="qr" id="qr" style="display:inline-block;"></div>
                       <div class="caption mt-2">or enter this secret manually:</div>
-                      <code>{{ secret }}</code>
+                      <code v-text="secret"></code>
                     </div>
                     <v-text-field v-if="mfaRequired || enrollRequired" outlined ref="codeField" v-model="code"
                       label="Authenticator code" type="text" inputmode="numeric"
@@ -156,7 +156,7 @@
                     <v-layout column>
                       <v-btn class="mb-3" ref="button" color="primary" block
                         :disabled="!(mfaRequired || enrollRequired) && errors.any()" type="submit">
-                        {{ enrollRequired ? 'Activate' : (mfaRequired ? 'Verify' : 'Login') }}
+                        <span v-text="btnLabel"></span>
                       </v-btn>
                       <div></div>
                       <v-btn v-if="!(mfaRequired || enrollRequired)" @click="toReset()" text block>Forgot password</v-btn>
@@ -282,6 +282,10 @@
         },
         iconEye: function () {
           return this.passwordVisible ? 'mdi-eye-off' : 'mdi-eye'
+        },
+        btnLabel: function () {
+          return this.enrollRequired ? 'Activate'
+            : (this.mfaRequired ? 'Verify' : 'Login');
         }
       },
       mounted() {
