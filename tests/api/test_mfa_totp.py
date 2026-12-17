@@ -275,6 +275,23 @@ async def test_admin_nur_fuer_admin(core4api):
     assert rv.code == 403
 
 
+async def test_manage_liste_admin(core4api):
+    """Die MFA-Admin-Seite liefert Admins die Personenliste."""
+    await core4api.login()  # admin (cop)
+    rv = await core4api.get("/core4/api/v1/mfa/manage?data=1")
+    assert rv.code == 200
+    names = [u["name"] for u in rv.json()["data"]["users"]]
+    assert "admin" in names
+
+
+async def test_manage_nur_admin(core4api):
+    """Ein normales Konto darf die MFA-Admin-Seite nicht sehen."""
+    await _make_user(core4api, "plainuser3", "password")
+    await core4api.login("plainuser3", "password")
+    rv = await core4api.get("/core4/api/v1/mfa/manage?data=1")
+    assert rv.code == 403
+
+
 async def test_auth_audit_methode(core4api, mongodb):
     """Nach einer Anmeldung haelt sys.auth_audit fest, mit welchem Verfahren."""
     import core4.util.authaudit

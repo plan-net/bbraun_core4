@@ -254,3 +254,58 @@ class MfaAdminHandler(CoreRequestHandler):
         self.logger.info("admin [%s] reset mfa for [%s]",
                          self.user.name, target.name)
         return self.reply("OK")
+
+
+class MfaManageHandler(CoreRequestHandler):
+    """
+    Admin page to manage accounts' second factor (cop only).
+
+    ``GET`` renders the HTML page; ``GET ?data=1`` returns the account list as
+    JSON. The page's buttons call :class:`.MfaAdminHandler` (``/mfa/admin``).
+    """
+    title = "MFA Management"
+    author = "mra"
+    template_path = "template"
+
+    async def get(self):
+        if not self.user or not await self.user.is_admin():
+            raise HTTPError(403)
+        if self.get_argument("data", default=None):
+            return self.reply(await self._list())
+        return self.render("template/mfa_manage.html")
+
+    async def _list(self):
+        role_coll = self.config.sys.role.connect_async()
+        mfa_coll = self.config.sys.mfa.connect_async()
+        audit_coll = self.config.sys.auth_audit.connect_async()
+        rows = []
+        cursor = role_coll.find({}, projection={
+            "name": 1, "realname": 1, "email": 1, "password": 1,
+            "is_active": 1, "perm": 1})
+        async for r in cursor:
+            # nur Personen (E-Mail+Passwort, aktiv); reine Rollen loggen sich
+            # nicht ein und sind nicht betroffen.
+            if not (r.get("email") and r.get("password")
+                    and r.get("is_active")):
+                continue
+            m = await mfa_coll.find_one({"_id": r["_id"]}) or {}
+            a = await audit_coll.find_one({"_id": r["name"]}) or {}
+            if m.get("service"):
+                state = "service"
+            elif m.get("enrolled"):
+                state = "enrolled"
+            elif m.get("enroll_required"):
+                state = "enroll_required"
+            elif m:
+                state = "angelegt"
+            else:
+                state = "kein MFA"
+            rows.append({
+                "name": r["name"],
+                "realname": r.get("realname", ""),
+                "cop": "cop" in (r.get("perm") or []),
+                "state": state,
+                "last_method": a.get("last_method") or "",
+            })
+        rows.sort(key=lambda x: x["name"])
+        return {"users": rows}

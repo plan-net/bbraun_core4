@@ -162,6 +162,11 @@
                     </div>
                   </v-card-title>
                   <v-card-text class="pt-2">
+                    <div class="mb-4 pa-3" style="border:1px solid rgba(0,169,122,.4);border-radius:6px;font-size:.82rem;line-height:1.35;">
+                      To protect your account and data, sign-in now requires a
+                      second factor in addition to your password.
+                      <a href="#" @click.prevent="infoDialog = true" style="color:#00A97A;">How it works</a>
+                    </div>
                     <v-text-field outlined clearable clear-icon="mdi-close" label="Username" v-model="username"
                       :error-messages="errors.collect('Username')" data-vv-as="Username" :data-vv-name="'Username'"
                       v-validate="'required|min:3|auth'"></v-text-field>

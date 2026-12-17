@@ -47,6 +47,7 @@ from core4.api.v1.request.standard.login import LoginHandler
 from core4.api.v1.request.standard.mfa import MfaVerifyHandler
 from core4.api.v1.request.standard.mfa import MfaEnrollVerifyHandler
 from core4.api.v1.request.standard.mfa import MfaAdminHandler
+from core4.api.v1.request.standard.mfa import MfaManageHandler
 from core4.api.v1.request.standard.logout import LogoutHandler
 from core4.api.v1.request.standard.profile import ProfileHandler
 from core4.api.v1.request.standard.setting import SettingHandler
@@ -124,6 +125,7 @@ class CoreApiServer(CoreApiContainer):
         (r"/mfa/enroll/verify", MfaEnrollVerifyHandler, None,
          "MfaEnrollVerifyHandler"),
         (r"/mfa/admin", MfaAdminHandler, None, "MfaAdminHandler"),
+        (r"/mfa/manage", MfaManageHandler, None, "MfaManageHandler"),
         (r"/logout", LogoutHandler),
 
         (r"/profile", ProfileHandler),
