@@ -15,6 +15,7 @@ from core4.api.v1.request.role.access.manager import CoreAccessManager
 from core4.api.v1.request.role.model import CoreRole
 from core4.util.pager import CorePager
 from core4.util.email import RoleEmail
+import core4.util.node
 
 
 class RoleHandler(CoreRequestHandler):
@@ -164,6 +165,20 @@ class RoleHandler(CoreRequestHandler):
                 # Passwort des neuen Kontos setzen.
                 self.logger.info("sent initial token to user [%s] at [%s]",
                                  kwargs['name'], role.data["email"].value)
+                # Neuer Nutzer muss 2FA einrichten, wenn so konfiguriert -
+                # sonst umgeht jede Neuanlage die Pflicht. Nur Personen
+                # (haben eine E-Mail), nicht reine Rollen.
+                if self.config.api.mfa.require_new_users:
+                    now = core4.util.node.mongo_now()
+                    await self.config.sys.mfa.connect_async().update_one(
+                        {"_id": role._id},
+                        {"$set": {"enroll_required": True, "enrolled": False,
+                                  "mfa_required": False, "updated": now},
+                         "$setOnInsert": {"created": now}},
+                        upsert=True)
+                    self.logger.info(
+                        "new user [%s] set to require 2FA enrollment",
+                        kwargs['name'])
 
         except (AttributeError, TypeError, core4.error.Core4ConflictError,
                 core4.error.ArgumentParsingError) as exc:

@@ -316,6 +316,26 @@ async def test_auth_audit_methode(core4api, mongodb):
         "Passwort-Login (args) nicht erfasst: %s" % methods
 
 
+async def test_neuer_nutzer_default_2fa(core4api):
+    """Mit api.mfa.require_new_users muss ein neu angelegtes Konto beim
+    ersten Login 2FA einrichten - sonst umgeht jede Neuanlage die Pflicht."""
+    os.environ["CORE4_OPTION_api__mfa__require_new_users"] = "!!bool True"
+    try:
+        await core4api.login()  # admin
+        rv = await core4api.post("/core4/api/v1/roles", json=dict(
+            name="newu", realname="neu", passwd="pw-newu-1",
+            email="newu@example.com", perm=["api://core4.api.v1"]))
+        assert rv.code == 200
+        core4api.token = None
+        rv = await core4api.get(
+            "/core4/api/v1/login?username=newu&password=pw-newu-1")
+        assert rv.code == 200
+        assert rv.json()["data"].get("enroll_required") is True, \
+            "neuer Nutzer wurde nicht auf 2FA-Einrichtung gesetzt"
+    finally:
+        os.environ.pop("CORE4_OPTION_api__mfa__require_new_users", None)
+
+
 async def test_normaler_login_unveraendert(core4api):
     """Regression: ein Konto ohne MFA meldet sich wie bisher an und bekommt
     sofort ein volles Token."""
