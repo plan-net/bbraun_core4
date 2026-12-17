@@ -229,8 +229,9 @@ async def test_admin_require_enroll(core4api):
     assert rv.json()["data"].get("enroll_required") is True
 
 
-async def test_admin_reset_entfernt_mfa(core4api, mongodb):
-    """Admin-Reset entfernt den zweiten Faktor; danach reicht das Passwort."""
+async def test_admin_reset_erzwingt_neueinrichtung(core4api, mongodb):
+    """Admin-Reset loescht das alte Geheimnis und erzwingt eine neue
+    Einrichtung -- das Konto faellt NICHT auf Passwort-only zurueck."""
     await _enroll(core4api, mongodb, "resetuser", "password")
     await core4api.login()  # admin
     rv = await core4api.post("/core4/api/v1/mfa/admin",
@@ -240,7 +241,10 @@ async def test_admin_reset_entfernt_mfa(core4api, mongodb):
     rv = await core4api.get(
         "/core4/api/v1/login?username=resetuser&password=password")
     assert rv.code == 200
-    assert rv.json()["data"].get("token"), "nach Reset kein voller Login"
+    data = rv.json()["data"]
+    assert data.get("enroll_required") is True, \
+        "Reset liess Passwort-only zu statt Neu-Einrichtung zu erzwingen"
+    assert data.get("token") is None
 
 
 async def test_admin_zwangsabmelden(core4api):

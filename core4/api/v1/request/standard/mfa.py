@@ -224,7 +224,11 @@ class MfaAdminHandler(CoreRequestHandler):
                 "service": bool(doc.get("service")),
                 "locked_until": doc.get("locked_until"),
             })
-        if action == "require_enroll":
+        if action in ("require_enroll", "reset"):
+            # Beides setzt das Konto auf Neu-Einrichtung: altes TOTP-Geheimnis
+            # weg, enroll_required an. "reset" (Geraet verloren) laesst das
+            # Konto NICHT auf Passwort-only fallen, sondern erzwingt einen
+            # neuen QR beim naechsten Login.
             await coll.update_one(
                 {"_id": target._id},
                 {"$set": {"enroll_required": True, "enrolled": False,
@@ -233,8 +237,8 @@ class MfaAdminHandler(CoreRequestHandler):
                  "$unset": {"totp_secret": "", "last_step": ""},
                  "$setOnInsert": {"created": now}},
                 upsert=True)
-            self.logger.info("admin [%s] set enroll_required for [%s]",
-                             self.user.name, target.name)
+            self.logger.info("admin [%s] %s for [%s]",
+                             self.user.name, action, target.name)
             return self.reply("OK")
         if action == "logout":
             # Zwangsabmelden: Sperrmarke setzen. Jedes Token, das vor jetzt
@@ -249,11 +253,8 @@ class MfaAdminHandler(CoreRequestHandler):
             self.logger.info("admin [%s] forced logout for [%s]",
                              self.user.name, target.name)
             return self.reply("OK")
-        # reset
-        await coll.delete_one({"_id": target._id})
-        self.logger.info("admin [%s] reset mfa for [%s]",
-                         self.user.name, target.name)
-        return self.reply("OK")
+        # unerreichbar: alle Aktionen oben behandelt
+        raise HTTPError(400)
 
 
 class MfaManageHandler(CoreRequestHandler):
